@@ -256,7 +256,6 @@ export default function DepotPackPage() {
           packedBy: currentUser?.name || 'Depot Officer',
           packageCount: boxes,
           totalWeightKg: weight,
-          dimensionsCm: { length: 40, width: 30, height: 25 },
           packagePhotoUrl: photoUrl || null,
           notes,
         }),
@@ -316,8 +315,7 @@ export default function DepotPackPage() {
             packedBy: currentUser?.name || 'Depot Officer',
             packageCount: boxes,
             totalWeightKg: weight,
-            dimensionsCm: { length: 40, width: 30, height: 25 },
-            packagePhotoUrl: photoUrl || null,
+              packagePhotoUrl: photoUrl || null,
           }),
         });
       }

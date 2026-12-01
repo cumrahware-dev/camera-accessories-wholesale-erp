@@ -140,6 +140,8 @@ export async function syncFromDispatchInTx(
     const empty = before[k] === null || before[k] === '' || before[k] === undefined;
     if (!empty || v === null || v === undefined || v === '') return;
     if (typeof v === 'number' && !(Number.isFinite(v) && v >= 0)) return;
+    // 0 cm means "not measured" - never copy it in as a real dimension
+    if ((k === 'lengthCm' || k === 'widthCm' || k === 'heightCm') && Number(v) === 0) return;
     patch[k] = v;
   };
   fill('shipmentDate', d.shipmentDate ?? null);
