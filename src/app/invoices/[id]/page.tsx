@@ -129,6 +129,9 @@ export default function InvoiceDetailPage() {
 
   // Shipping modal fields
   const [courier, setCourier] = useState('DHL_EXPRESS');
+  const [carriers, setCarriers] = useState<{ id: string; name: string }[]>([]);
+  const [carrierId, setCarrierId] = useState('');
+  useEffect(() => { fetch('/api/carriers?active=1', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : [])).then((l) => { const a = Array.isArray(l) ? l : l?.carriers || []; setCarriers(a); if (a[0]) setCarrierId((c) => c || a[0].id); }).catch(() => {}); }, []);
   const [awbNumber, setAwbNumber] = useState('');
   const [trackingUrl, setTrackingUrl] = useState('');
   const [shippingCost, setShippingCost] = useState(180);
@@ -412,7 +415,7 @@ export default function InvoiceDetailPage() {
     setIsShipping(true);
     try {
       const payload = {
-        courier,
+        ...(carriers.length ? { carrierId } : { courier }),
         airwayBillNumber: awbNumber,
         trackingUrl,
         shippingCost: Number(shippingCost),
@@ -1201,14 +1204,18 @@ export default function InvoiceDetailPage() {
               <div>
                 <label className="block text-xs font-semibold text-ink-secondary mb-1">Carrier / Courier</label>
                 <select
-                  value={courier}
-                  onChange={(e) => setCourier(e.target.value as Shipment['courier'])}
+                  value={carriers.length ? carrierId : courier}
+                  onChange={(e) => (carriers.length ? setCarrierId(e.target.value) : setCourier(e.target.value as Shipment['courier']))}
                   className="w-full rounded-md border border-line bg-white px-3 py-1.5 text-xs text-ink"
                 >
-                  <option value="DHL_EXPRESS">DHL Express Worldwide</option>
-                  <option value="FEDEX_INTERNATIONAL">FedEx International Priority</option>
-                  <option value="ARAMEX">Aramex Global Priority</option>
-                  <option value="EMIRATES_SKYCARGO">Emirates SkyCargo Freight</option>
+                  {carriers.length
+                    ? carriers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)
+                    : (<>
+                        <option value="DHL_EXPRESS">DHL Express Worldwide</option>
+                        <option value="FEDEX_INTERNATIONAL">FedEx International Priority</option>
+                        <option value="ARAMEX">Aramex Global Priority</option>
+                        <option value="EMIRATES_SKYCARGO">Emirates SkyCargo Freight</option>
+                      </>)}
                 </select>
               </div>
               <Input label="Airway Bill (AWB) Number *" required value={awbNumber} onChange={(e) => setAwbNumber(e.target.value)} />
