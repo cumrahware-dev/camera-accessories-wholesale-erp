@@ -77,6 +77,35 @@ export async function ledger(opts: { productId?: string; depotId?: string | null
   return { rows: out, total, opening };
 }
 
+/**
+ * Stock on hand at the end of a given day, per product and per depot - reconstructed by walking the live balance
+ * backwards past every recorded movement dated after that day. Never recomputed forward from zero (which would be
+ * thrown off by any pre-ledger opening gap, see `ledgerCheck`): today's real balance is the one trustworthy anchor,
+ * so historical movements only ever subtract their own effect back off it.
+ */
+export async function closingStockAsOf(day: Date) {
+  const cutoff = new Date(day); // movements on/before `day` already happened; only ones strictly after are reversed
+  cutoff.setUTCDate(cutoff.getUTCDate() + 1);
+  cutoff.setUTCHours(0, 0, 0, 0);
+
+  const [current, moves, depots] = await Promise.all([
+    prisma.depotInventory.findMany({ select: { productId: true, depotId: true, quantity: true } }),
+    prisma.stockTransaction.findMany({ where: { createdAt: { gte: cutoff } }, select: { productId: true, type: true, quantity: true, sourceDepotId: true, targetDepotId: true } }),
+    prisma.depot.findMany({ select: { id: true } }),
+  ]);
+  const key = (p: string, d: string) => `${p}|${d}`;
+  const closing = new Map<string, number>(current.map((c) => [key(c.productId, c.depotId), qtyNum(c.quantity)]));
+  for (const m of moves) {
+    for (const d of Array.from(new Set([m.sourceDepotId, m.targetDepotId].filter(Boolean) as string[]))) {
+      const k = key(m.productId, d);
+      closing.set(k, subQty(closing.get(k) ?? 0, effectOn(m, d)));
+    }
+  }
+  const depotIds = depots.map((d) => d.id);
+  /** Per-depot closing quantities for one product (0 for a depot with no activity at or before `day`). */
+  return (productId: string) => Object.fromEntries(depotIds.map((d) => [d, closing.get(key(productId, d)) ?? 0]));
+}
+
 /** Ledger vs balances for every product/depot: where the stock on hand is not explained by recorded movements. */
 export async function ledgerCheck() {
   const [inv, moves] = await Promise.all([

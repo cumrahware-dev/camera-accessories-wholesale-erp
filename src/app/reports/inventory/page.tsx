@@ -31,14 +31,20 @@ export default function InventoryReportsPage() {
   const money = (n: number | undefined | null, currency?: string) => formatMoney(n, currency || 'USD');
   const [loading, setLoading] = useState(true);
   const [exporting, setExporting] = useState(false);
+  // Empty = live stock. Set = a reconstructed closing-stock snapshot for that day (see the closing-stock API).
+  const [asOf, setAsOf] = useState('');
+  const todayStr = new Date().toISOString().slice(0, 10);
+
+  const loadDepots = async () => {
+    const dres = await fetch('/api/depots').catch(() => null);
+    setDepots(dres?.ok ? await dres.json() : []);
+  };
 
   const loadData = async () => {
+    setLoading(true);
     try {
-      // every product (the endpoint pages at 50), fresh
-      const [data, dres] = await Promise.all([fetchAllProducts().catch(() => []), fetch('/api/depots')]);
-      const dep = dres.ok ? await dres.json() : [];
+      const data = await fetchAllProducts().catch(() => []);
       setAllProducts(Array.isArray(data) ? data : []);
-      setDepots(Array.isArray(dep) ? dep : []);
     } catch {
       setAllProducts([]);
     } finally {
@@ -46,9 +52,30 @@ export default function InventoryReportsPage() {
     }
   };
 
+  const loadClosingStock = async (date: string) => {
+    setLoading(true);
+    try {
+      const res = await fetch(`/api/reports/inventory/closing-stock?date=${date}`, { cache: 'no-store' });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) { toast({ title: 'Could not load closing stock', description: j.error || 'Please try again.', variant: 'error' }); setAllProducts([]); return; }
+      setAllProducts(Array.isArray(j.products) ? j.products : []);
+    } catch {
+      toast({ title: 'Could not load closing stock', description: 'Network error.', variant: 'error' });
+      setAllProducts([]);
+    } finally {
+      setLoading(false);
+    }
+  };
+
   useEffect(() => {
-    loadData();
+    loadDepots();
   }, []);
+
+  useEffect(() => {
+    if (asOf) loadClosingStock(asOf);
+    else loadData();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [asOf]);
 
   const brands = Array.from(new Set(allProducts.map((p) => p.brand).filter(Boolean))).sort();
   // With a depot selected, "stock" means the quantity held in that depot.
@@ -101,20 +128,24 @@ export default function InventoryReportsPage() {
     try {
       const stockRow = (p: Product) => [p.sku, p.name, p.brand, p.totalStock ?? 0, p.minStockLevel ?? 0, money(p.purchasePrice, p.currency), money((p.totalStock || 0) * (p.purchasePrice || 0), p.currency)];
       await downloadReportPdf({
-        title: 'Inventory Report',
-        subtitle: 'Stock valuation at purchase cost, reorder alerts and capital tied up in slow-moving stock.',
+        title: asOf ? `Closing Stock as of ${asOf}` : 'Inventory Report',
+        subtitle: asOf
+          ? 'Stock on hand at the end of this day, reconstructed from the stock ledger. Valued at the product\'s current purchase cost.'
+          : 'Stock valuation at purchase cost, reorder alerts and capital tied up in slow-moving stock.',
         filters: [`Depot: ${depotLabel}`, `Brand: ${brand === 'ALL' ? 'All brands' : brand}`, ...(query ? [`Search: "${query}"`] : [])],
         kpis: [
           { label: 'Stock value (cost)', value: formatByCurrency(totalValueByCurrency) },
           { label: 'Stock value (wholesale)', value: formatByCurrency(retailValueByCurrency) },
           { label: 'Units on hand', value: String(totalUnits) },
           { label: 'Tracked SKUs', value: String(products.length) },
-          { label: 'Low stock', value: String(lowStock.length) },
-          { label: 'Out of stock', value: String(outOfStock.length) },
+          ...(asOf ? [] : [
+            { label: 'Low stock', value: String(lowStock.length) },
+            { label: 'Out of stock', value: String(outOfStock.length) },
+          ]),
         ],
         sections: [
           {
-            title: 'Stock valuation',
+            title: asOf ? `Closing stock - ${asOf}` : 'Stock valuation',
             note: `Cost = product purchase cost. One row per SKU.${valuedOnly ? ' Items with a stock value of 0 are not listed.' : ''}`,
             head: ['SKU', 'Brand', 'Product description', 'Qty', 'Cost', 'Line total'],
             rows: valuation.map((p) => [p.sku, p.brand, p.name, p.totalStock ?? 0, money(p.purchasePrice, p.currency), money(lineTotal(p), p.currency)]),
@@ -122,12 +153,13 @@ export default function InventoryReportsPage() {
             foot: ['Sum total', '', '', valuationUnits, '', formatByCurrency(valuationTotalByCurrency)],
           },
           { title: 'Valuation by brand', head: ['Brand', 'SKUs', 'Units', 'Cost value', 'Wholesale value'], rows: byBrand.map((b) => [b.brand, b.skus, b.units, money(b.cost, b.currency), money(b.retail, b.currency)]), right: [1, 2, 3, 4], foot: ['Total', products.length, totalUnits, formatByCurrency(totalValueByCurrency), formatByCurrency(retailValueByCurrency)] },
-          { title: 'Reorder alerts', note: 'On hand at or below the minimum level.', head: ['SKU', 'Product', 'Brand', 'On hand', 'Minimum', 'Unit cost', 'Value'], rows: lowStock.map(stockRow), right: [3, 4, 5, 6] },
-          { title: 'Overstocked', note: 'More than 5× the minimum level.', head: ['SKU', 'Product', 'Brand', 'On hand', 'Minimum', 'Unit cost', 'Capital held'], rows: overstocked.map(stockRow), right: [3, 4, 5, 6] },
-
+          ...(asOf ? [] : [
+            { title: 'Reorder alerts', note: 'On hand at or below the minimum level.', head: ['SKU', 'Product', 'Brand', 'On hand', 'Minimum', 'Unit cost', 'Value'], rows: lowStock.map(stockRow), right: [3, 4, 5, 6] },
+            { title: 'Overstocked', note: 'More than 5× the minimum level.', head: ['SKU', 'Product', 'Brand', 'On hand', 'Minimum', 'Unit cost', 'Capital held'], rows: overstocked.map(stockRow), right: [3, 4, 5, 6] },
+          ]),
         ],
         landscape: true,
-        filename: `inventory-report-${new Date().toISOString().slice(0, 10)}.pdf`,
+        filename: asOf ? `closing-stock-${asOf}.pdf` : `inventory-report-${new Date().toISOString().slice(0, 10)}.pdf`,
       });
     } catch (e) {
       console.error('PDF export failed', e);
@@ -141,13 +173,14 @@ export default function InventoryReportsPage() {
     <div className="flex flex-col gap-6 pb-16">
       <PageHeader
         title="Inventory Reports"
-        description="Stock valuation, reorder alerts, and capital tied up in slow-moving stock."
+        description={asOf ? `Closing stock as of ${asOf} — reconstructed from the stock ledger.` : 'Stock valuation, reorder alerts, and capital tied up in slow-moving stock.'}
         actions={
           <>
             <ExportMenu
               label="Excel / CSV"
               disabled={loading}
               urlFor={(format) => {
+                if (asOf) return `/api/reports/inventory/closing-stock/export?${new URLSearchParams({ format, date: asOf }).toString()}`;
                 // The same filters as the report on screen.
                 const p = new URLSearchParams({ format });
                 if (depotId !== 'ALL') p.set('depotId', depotId);
@@ -165,18 +198,29 @@ export default function InventoryReportsPage() {
       />
 
       <Card className="p-4">
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
+          <Input
+            id="inv-asof" label="Closing stock as of" type="date" max={todayStr} value={asOf}
+            onChange={(e) => setAsOf(e.target.value)}
+            hint={asOf ? undefined : 'Leave blank for live stock'}
+          />
           <Select label="Depot" options={[{ label: 'All depots', value: 'ALL' }, ...depots.map((d) => ({ label: d.name, value: d.id }))]} value={depotId} onChange={(e) => setDepotId(e.target.value)} />
           <Select label="Brand" options={[{ label: 'All brands', value: 'ALL' }, ...brands.map((b) => ({ label: b, value: b }))]} value={brand} onChange={(e) => setBrand(e.target.value)} />
           <Input id="inv-search" label="Search" placeholder="Name, SKU or brand" value={query} onChange={(e) => setQuery(e.target.value)} />
         </div>
+        {asOf && (
+          <div className="mt-3 flex items-center justify-between gap-2 rounded-lg border border-line-soft bg-surface-muted px-3 py-2 text-xs text-ink-secondary">
+            <span>Showing closing stock as of <strong className="text-ink">{asOf}</strong> (end of day), not live stock. Reorder alerts and overstocked lists only apply to today's stock, so they are hidden in this view.</span>
+            <Button size="sm" variant="outline" onClick={() => setAsOf('')}>View live stock</Button>
+          </div>
+        )}
         <label className="mt-3 flex min-h-[44px] cursor-pointer items-center gap-3 text-sm text-ink md:min-h-0">
           <input type="checkbox" className="h-5 w-5 accent-[var(--primary)]" checked={valuedOnly} onChange={(e) => setValuedOnly(e.target.checked)} />
           <span>Only items with a stock value (hide items with zero stock or zero cost) <span className="text-muted">— applies to the valuation list and the PDF</span></span>
         </label>
       </Card>
 
-      <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 border border-line rounded-2xl divide-x divide-y xl:divide-y-0 divide-line bg-surface overflow-hidden">
+      <div className={`grid grid-cols-2 lg:grid-cols-3 ${asOf ? 'xl:grid-cols-4' : 'xl:grid-cols-6'} border border-line rounded-2xl divide-x divide-y xl:divide-y-0 divide-line bg-surface overflow-hidden`}>
         <div className="p-4">
           <div className="text-xs uppercase tracking-wider text-muted">Stock Value</div>
           <div className="text-xl sm:text-2xl font-semibold text-ink mt-1.5 break-words">{formatByCurrency(totalValueByCurrency)}</div>
@@ -193,18 +237,22 @@ export default function InventoryReportsPage() {
           <div className="text-xs uppercase tracking-wider text-muted">Tracked SKUs</div>
           <div className="text-2xl font-semibold text-ink mt-1.5">{products.length}</div>
         </div>
-        <div className="p-4">
-          <div className="text-xs uppercase tracking-wider text-muted">Low Stock</div>
-          <div className={`text-2xl font-semibold mt-1.5 ${lowStock.length > 0 ? 'text-warning' : 'text-ink'}`}>
-            {lowStock.length}
-          </div>
-        </div>
-        <div className="p-4">
-          <div className="text-xs uppercase tracking-wider text-muted">Out of Stock</div>
-          <div className={`text-2xl font-semibold mt-1.5 ${outOfStock.length > 0 ? 'text-danger' : 'text-ink'}`}>
-            {outOfStock.length}
-          </div>
-        </div>
+        {!asOf && (
+          <>
+            <div className="p-4">
+              <div className="text-xs uppercase tracking-wider text-muted">Low Stock</div>
+              <div className={`text-2xl font-semibold mt-1.5 ${lowStock.length > 0 ? 'text-warning' : 'text-ink'}`}>
+                {lowStock.length}
+              </div>
+            </div>
+            <div className="p-4">
+              <div className="text-xs uppercase tracking-wider text-muted">Out of Stock</div>
+              <div className={`text-2xl font-semibold mt-1.5 ${outOfStock.length > 0 ? 'text-danger' : 'text-ink'}`}>
+                {outOfStock.length}
+              </div>
+            </div>
+          </>
+        )}
       </div>
 
       {loading ? (
@@ -219,8 +267,11 @@ export default function InventoryReportsPage() {
       ) : (
         <>
           <section>
-            <h2 className="text-xl font-semibold tracking-tight text-ink mb-1">Stock Valuation</h2>
-            <p className="mb-3 text-xs text-muted">One row per SKU, valued at the product&apos;s purchase cost.{valuedOnly ? ' Items with a stock value of 0 are hidden.' : ''}</p>
+            <h2 className="text-xl font-semibold tracking-tight text-ink mb-1">{asOf ? `Closing Stock — ${asOf}` : 'Stock Valuation'}</h2>
+            <p className="mb-3 text-xs text-muted">
+              {asOf ? `Stock on hand at the end of ${asOf}, reconstructed from the stock ledger. ` : ''}
+              One row per SKU, valued at the product&apos;s {asOf ? 'current ' : ''}purchase cost.{valuedOnly ? ' Items with a stock value of 0 are hidden.' : ''}
+            </p>
             <Table>
               <TableHeader>
                 <TableHead>SKU</TableHead>
@@ -284,6 +335,7 @@ export default function InventoryReportsPage() {
             </Table>
           </section>
 
+          {!asOf && (
           <section>
             <div className="flex items-center gap-2 mb-3">
               <AlertTriangle className="h-4 w-4 text-warning" />
@@ -418,6 +470,7 @@ export default function InventoryReportsPage() {
               </>
             )}
           </section>
+          )}
         </>
       )}
     </div>
