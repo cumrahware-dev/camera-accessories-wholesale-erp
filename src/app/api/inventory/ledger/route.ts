@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { depotIdFilter, guardApi } from '@/lib/api-auth';
 import { ledger, ledgerCheck } from '@/lib/inventory/ledger';
+import { dayEndExclusive, dayStart, isYmd } from '@/lib/reports/day-bounds';
 
 export const dynamic = 'force-dynamic';
 
@@ -15,7 +16,8 @@ export async function GET(req: NextRequest) {
       const r = await ledgerCheck();
       return NextResponse.json(scoped ? { ...r, differences: r.differences.filter((d) => d.depotId === scoped) } : r, { headers: { 'Cache-Control': 'no-store' } });
     }
-    const day = (v: string | null, end = false) => (v && /^\d{4}-\d{2}-\d{2}$/.test(v) ? new Date(`${v}T${end ? '23:59:59.999' : '00:00:00.000'}Z`) : undefined);
+    // business days in the company time zone (same boundaries as the exports and the Closing Stock Report)
+    const day = (v: string | null, end = false) => (isYmd(v) ? (end ? dayEndExclusive(v) : dayStart(v)) : undefined);
     const limit = Math.min(500, Number(sp.get('limit')) || 100), page = Math.max(1, Number(sp.get('page')) || 1);
     const TYPES = ['STOCK_IN', 'STOCK_TRANSFER', 'STOCK_ADJUSTMENT', 'SALE_DISPATCH', 'RETURN'];
     const type = TYPES.includes(String(sp.get('type'))) ? String(sp.get('type')) : undefined;

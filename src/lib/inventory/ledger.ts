@@ -16,6 +16,7 @@ export interface LedgerRow {
   currency: string;
 }
 
+/** `to` is exclusive: pass the start of the day AFTER the last day wanted (see reports/day-bounds). */
 /** Signed effect of one movement on a depot (null = all depots together). */
 export function effectOn(m: { type: string; quantity: unknown; sourceDepotId: string | null; targetDepotId: string | null }, depotId: string | null): number {
   const q = qtyNum(m.quantity);
@@ -36,7 +37,7 @@ export async function ledger(opts: { productId?: string; depotId?: string | null
   if (opts.type) where.type = opts.type;
   if (depotId) where.OR = [{ sourceDepotId: depotId }, { targetDepotId: depotId }];
   if (opts.q) where.AND = [{ OR: [{ productSku: { contains: opts.q, mode: 'insensitive' } }, { productName: { contains: opts.q, mode: 'insensitive' } }, { referenceNumber: { contains: opts.q, mode: 'insensitive' } }] }];
-  const dated = { ...where, ...(opts.from || opts.to ? { createdAt: { ...(opts.from ? { gte: opts.from } : {}), ...(opts.to ? { lte: opts.to } : {}) } } : {}) };
+  const dated = { ...where, ...(opts.from || opts.to ? { createdAt: { ...(opts.from ? { gte: opts.from } : {}), ...(opts.to ? { lt: opts.to } : {}) } } : {}) };
   const take = Math.min(500, Math.max(1, opts.take ?? 100)), skip = Math.max(0, opts.skip ?? 0);
   const [rows, total] = await Promise.all([
     prisma.stockTransaction.findMany({ where: dated, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take, skip }),
@@ -95,4 +96,57 @@ export async function ledgerCheck() {
     return { productId: i.productId, sku: i.product.sku, name: i.product.name, depotId: i.depotId, depotName: i.depot.name, balance: qtyNum(i.quantity), ledger: ledgerQty, unrecorded: diff };
   }).filter((r) => r.unrecorded !== 0);
   return { differences: rows, checked: inv.length };
+}
+
+export interface LedgerExportFilters { productId?: string; depotId?: string | null; type?: string; from?: Date; to?: Date; q?: string }
+export const LEDGER_EXPORT_MAX = 20000;
+
+/**
+ * Every ledger row matching the filters (no paging), oldest first, for the Excel / PDF download. Same filters and the
+ * same direction rules as the on-screen ledger. The running balance is kept per product (in the selected depot, or all
+ * depots together) over the product's WHOLE history - not only the filtered rows - and anchored exactly like the
+ * screen: stock on hand that no movement explains is the opening, so the last balance equals the stock on hand.
+ */
+export async function ledgerExport(f: LedgerExportFilters) {
+  const depotId = f.depotId || null;
+  const where: any = {};
+  if (f.productId) where.productId = f.productId;
+  if (f.type) where.type = f.type;
+  if (depotId) where.OR = [{ sourceDepotId: depotId }, { targetDepotId: depotId }];
+  if (f.q) where.AND = [{ OR: [{ productSku: { contains: f.q, mode: 'insensitive' } }, { productName: { contains: f.q, mode: 'insensitive' } }, { referenceNumber: { contains: f.q, mode: 'insensitive' } }] }];
+  if (f.from || f.to) where.createdAt = { ...(f.from ? { gte: f.from } : {}), ...(f.to ? { lt: f.to } : {}) };
+  const total = await prisma.stockTransaction.count({ where });
+  if (total > LEDGER_EXPORT_MAX) return { tooMany: true as const, total };
+  const rows = await prisma.stockTransaction.findMany({ where, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] });
+
+  const productIds = Array.from(new Set(rows.map((r) => r.productId)));
+  const [history, inv, products] = await Promise.all([
+    prisma.stockTransaction.findMany({ where: { productId: { in: productIds }, ...(depotId ? { OR: [{ sourceDepotId: depotId }, { targetDepotId: depotId }] } : {}) }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], select: { id: true, productId: true, type: true, quantity: true, sourceDepotId: true, targetDepotId: true } }),
+    prisma.depotInventory.findMany({ where: { productId: { in: productIds }, ...(depotId ? { depotId } : {}) }, select: { productId: true, quantity: true } }),
+    prisma.product.findMany({ where: { id: { in: productIds } }, select: { id: true, currency: true, unit: true } }),
+  ]);
+  const onHand = new Map<string, number>();
+  for (const i of inv) onHand.set(i.productId, addQty(onHand.get(i.productId) ?? 0, i.quantity));
+  const ledgerTotal = new Map<string, number>();
+  for (const m of history) ledgerTotal.set(m.productId, addQty(ledgerTotal.get(m.productId) ?? 0, effectOn(m, depotId)));
+  const bal = new Map<string, number>(), balanceAfter = new Map<string, number>();
+  for (const id of productIds) bal.set(id, subQty(onHand.get(id) ?? 0, ledgerTotal.get(id) ?? 0));
+  for (const m of history) { const b = addQty(bal.get(m.productId) ?? 0, effectOn(m, depotId)); bal.set(m.productId, b); balanceAfter.set(m.id, b); }
+  const cur = new Map(products.map((p) => [p.id, (p.currency || 'USD').toUpperCase()]));
+  const unit = new Map(products.map((p) => [p.id, p.unit]));
+
+  const out = rows.map((m) => {
+    const e = effectOn(m, depotId);
+    const transferAll = m.type === 'STOCK_TRANSFER' && !depotId;
+    return {
+      id: m.id, date: m.createdAt.toISOString(), reference: m.referenceNumber, type: m.type, sku: m.productSku, name: m.productName, unit: unit.get(m.productId) || '',
+      fromDepot: m.sourceDepotName, toDepot: m.type === 'RETURN' && !m.targetDepotName ? m.sourceDepotName : m.targetDepotName,
+      qtyIn: transferAll ? qtyNum(m.quantity) : e > 0 ? e : 0, qtyOut: transferAll ? qtyNum(m.quantity) : e < 0 ? -e : 0,
+      unitCost: m.unitCost, value: Math.round(e * (m.unitCost || 0) * 100) / 100, balance: balanceAfter.get(m.id) ?? null,
+      currency: cur.get(m.productId) || 'USD', user: m.createdBy, notes: m.notes || '',
+    };
+  });
+  const value: Record<string, number> = {};
+  for (const r of out) value[r.currency] = Math.round(((value[r.currency] ?? 0) + r.value) * 100) / 100;
+  return { tooMany: false as const, total, rows: out, totals: { qtyIn: addQty(...out.map((r) => r.qtyIn)), qtyOut: addQty(...out.map((r) => r.qtyOut)), value } };
 }

@@ -53,6 +53,8 @@ function getSectionFromPath(pathname: string) {
   if (pathname.startsWith('/orders')) return { section: 'Sales & Orders', page: 'Order Pipeline' };
   if (pathname.startsWith('/customers')) return { section: 'Sales & Orders', page: 'Customers' };
   if (pathname.startsWith('/products')) return { section: 'Inventory', page: 'Product Catalog' };
+  if (pathname.startsWith('/inventory/ledger')) return { section: 'Inventory', page: 'Stock Ledger' };
+  if (pathname.startsWith('/inventory/closing-stock')) return { section: 'Inventory', page: 'Closing Stock Report' };
   if (pathname.startsWith('/inventory/serials')) return { section: 'Inventory', page: 'Serial Numbers' };
   if (pathname.startsWith('/inventory/transfers')) return { section: 'Inventory', page: 'Stock Transfers' };
   if (pathname.startsWith('/inventory/adjustments')) return { section: 'Inventory', page: 'Stock Adjustments' };

@@ -528,6 +528,7 @@ const API_RULES: ApiRule[] = [
   { methods: ['GET', 'POST'], test: (p) => p === '/api/inventory/check', permission: 'inventory.read' },
   { methods: ['GET'], test: (p) => p === '/api/inventory/export', permission: 'inventory.read' },
   { methods: ['GET'], test: (p) => p === '/api/inventory/ledger', permission: 'inventory.read' },
+  { methods: ['GET'], test: (p) => p === '/api/inventory/ledger/export' || p === '/api/inventory/closing-stock', permission: 'inventory.read' },
   { methods: ['POST'], test: (p) => p === '/api/inventory/ledger/opening-balances', permission: 'inventory.adjust' },
   // Tax rates: any signed-in user can read the default (documents need it); only Super Admin changes them.
   { methods: ['GET'], test: (p) => p === '/api/tax-rates', permission: 'authenticated' },
@@ -624,6 +625,8 @@ export const NAV_SECTIONS: Array<{
       { name: 'Product Catalog', href: '/products', permission: 'products.read', icon: 'Package' },
       { name: 'Inventory', href: '/inventory', permission: 'inventory.read', icon: 'Boxes' },
       { name: 'Serial Numbers', href: '/inventory/serials', permission: 'serials.read', icon: 'Barcode' },
+      { name: 'Stock Ledger', href: '/inventory/ledger', permission: 'inventory.read', icon: 'BookOpen' },
+      { name: 'Closing Stock Report', href: '/inventory/closing-stock', permission: 'inventory.read', icon: 'ClipboardList' },
       { name: 'Stock Transfers', href: '/inventory/transfers', permission: 'inventory.read', icon: 'ArrowLeftRight' },
       { name: 'Stock Adjustments', href: '/inventory/adjustments', permission: 'inventory.adjust', icon: 'SlidersHorizontal' },
     ],
