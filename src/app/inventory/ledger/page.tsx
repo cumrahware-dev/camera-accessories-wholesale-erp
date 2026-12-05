@@ -16,6 +16,8 @@ import { useBaseCurrency } from '@/lib/hooks/useBaseCurrency';
 import { fetchAllProducts } from '@/lib/fetch-all-products';
 import { fetchCurrentUserCached } from '@/lib/client-cache';
 import { hasPermission } from '@/lib/rbac';
+import { downloadReportPdf } from '@/lib/report-pdf';
+import Link from 'next/link';
 
 const TYPE_LABEL: Record<string, string> = { STOCK_IN: 'Purchase / stock in', SALE_DISPATCH: 'Sale dispatch', STOCK_TRANSFER: 'Transfer', STOCK_ADJUSTMENT: 'Adjustment', RETURN: 'Return' };
 const TYPE_TONE: Record<string, any> = { STOCK_IN: 'success', SALE_DISPATCH: 'info', STOCK_TRANSFER: 'neutral', STOCK_ADJUSTMENT: 'warning', RETURN: 'success' };
@@ -35,7 +37,41 @@ function LedgerInner() {
   const [error, setError] = useState<string | null>(null);
   const [confirmOpening, setConfirmOpening] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [exporting, setExporting] = useState<'' | 'xlsx' | 'pdf'>('');
   const LIMIT = 100;
+
+  /** Download with exactly the filters on screen. Excel is built by the server; the PDF from the same rows. */
+  const exportLedger = async (format: 'xlsx' | 'pdf') => {
+    setExporting(format);
+    try {
+      const p = new URLSearchParams();
+      Object.entries(f).forEach(([k, v]) => v && p.set(k, v));
+      if (format === 'xlsx') p.set('format', 'xlsx');
+      const r = await fetch(`/api/inventory/ledger/export?${p}`, { cache: 'no-store' });
+      if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.error || 'The export failed.'); }
+      if (format === 'xlsx') {
+        const name = /filename="([^"]+)"/.exec(r.headers.get('content-disposition') || '')?.[1] || 'Stock_Ledger.xlsx';
+        const url = URL.createObjectURL(await r.blob());
+        const a = document.createElement('a'); a.href = url; a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(url), 5000);
+      } else {
+        const j = await r.json();
+        const n = (v: number) => (v ? formatQty(v) : '');
+        await downloadReportPdf({
+          title: 'Stock Ledger', subtitle: `Period: ${j.period}`, filters: j.filters, landscape: true, fontSize: 6.5,
+          filename: `Stock_Ledger_${f.from || 'start'}_to_${f.to || 'today'}`,
+          kpis: [{ label: 'Movements', value: String(j.rows.length) }, { label: 'Quantity IN', value: formatQty(j.totals.qtyIn) }, { label: 'Quantity OUT', value: formatQty(j.totals.qtyOut) }, { label: 'Movement value', value: Object.entries(j.totals.value).map(([c, v]) => formatMoney(v as number, c)).join(' + ') || '0' }],
+          sections: [{
+            title: 'Stock movements',
+            head: ['Date', 'Reference', 'Type', 'SKU', 'Product', 'From', 'To', 'Qty IN', 'Qty OUT', 'Unit cost', 'Value', 'Balance', 'By'],
+            right: [7, 8, 9, 10, 11],
+            rows: j.rows.map((x: any) => [new Date(x.date).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' }), x.reference, TYPE_LABEL[x.type] || x.type, x.sku, x.name, x.fromDepot || '', x.toDepot || '', n(x.qtyIn), n(x.qtyOut), formatMoney(x.unitCost, x.currency), x.value ? formatMoney(x.value, x.currency) : '', x.balance == null ? '' : formatQty(x.balance), x.user]),
+            foot: ['TOTAL', `${j.rows.length} movements`, '', '', '', '', '', formatQty(j.totals.qtyIn), formatQty(j.totals.qtyOut), '', Object.entries(j.totals.value).map(([c, v]) => formatMoney(v as number, c)).join(' + '), '', ''],
+          }],
+        });
+      }
+      toast({ title: 'Download ready', description: format === 'xlsx' ? 'Excel file saved.' : 'PDF saved.', variant: 'success' });
+    } catch (e: any) { toast({ title: 'Export failed', description: e.message, variant: 'error' }); } finally { setExporting(''); }
+  };
 
   useEffect(() => {
     fetchAllProducts().then(setProducts).catch(() => {});
@@ -71,7 +107,12 @@ function LedgerInner() {
 
   return (
     <div className="flex flex-col gap-6 pb-16">
-      <PageHeader breadcrumbs={[{ label: 'Inventory', href: '/inventory' }, { label: 'Stock ledger' }]} title="Stock ledger" description="Every stock movement: purchases, dispatches, transfers, adjustments and returns, with the depot, user and value. Choose a product for its running balance." />
+      <PageHeader breadcrumbs={[{ label: 'Inventory', href: '/inventory' }, { label: 'Stock ledger' }]} title="Stock ledger" description="Every stock movement: purchases, dispatches, transfers, adjustments and returns, with the depot, user and value. Choose a product for its running balance."
+        actions={<div className="flex flex-wrap gap-2" data-testid="ledger-export">
+          <Link href="/inventory/closing-stock"><Button variant="outline">Closing Stock Report</Button></Link>
+          <Button variant="outline" loading={exporting === 'xlsx'} disabled={!!exporting} onClick={() => exportLedger('xlsx')} data-testid="ledger-export-xlsx">Export Excel</Button>
+          <Button variant="outline" loading={exporting === 'pdf'} disabled={!!exporting} onClick={() => exportLedger('pdf')} data-testid="ledger-export-pdf">Export PDF</Button>
+        </div>} />
 
       {check && (
         <Card className="p-4 text-sm" data-testid="ledger-check">
@@ -108,6 +149,7 @@ function LedgerInner() {
         <input aria-label="To" type="date" className={sel} value={f.to} onChange={(e) => set('to', e.target.value)} />
         <input aria-label="Search reference or SKU" placeholder="Reference or SKU" className={sel} value={f.q} onChange={(e) => set('q', e.target.value)} />
       </div>
+      {f.type && <p className="-mt-3 text-xs text-muted" data-testid="type-filter-note">Showing only one movement type. This lists movements; it is not a stock balance. For stock on a date use the <Link className="underline" href="/inventory/closing-stock">Closing Stock Report</Link>.</p>}
 
       {product && data?.opening && (
         <Card className="p-4 text-sm" data-testid="ledger-balance">

@@ -21,6 +21,8 @@ export interface ReportPdfOptions {
   filename: string;
   company?: string;
   landscape?: boolean;
+  /** table font size (default 8.5); dense ledgers use ~6.5 */
+  fontSize?: number;
 }
 
 const BRAND: [number, number, number] = [0, 94, 130];
@@ -57,7 +59,7 @@ export async function downloadReportPdf(opts: ReportPdfOptions): Promise<void> {
   const doc = new jsPDF({ orientation: opts.landscape ? 'landscape' : 'portrait', unit: 'pt', format: 'a4' });
   const pageW = doc.internal.pageSize.getWidth();
   const pageH = doc.internal.pageSize.getHeight();
-  const margin = 40;
+  const margin = opts.fontSize && opts.fontSize < 8 ? 24 : 40;
   const generated = new Date().toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' });
 
   // ── header ──
@@ -130,8 +132,8 @@ export async function downloadReportPdf(opts: ReportPdfOptions): Promise<void> {
       foot: s.foot && s.rows.length ? [s.foot.map(String)] : undefined,
       theme: 'striped',
       margin: { left: margin, right: margin, bottom: 44 },
-      styles: { font: 'helvetica', fontSize: 8.5, cellPadding: 5, textColor: INK, overflow: 'linebreak' },
-      headStyles: { fillColor: BRAND, textColor: 255, fontStyle: 'bold', fontSize: 8 },
+      styles: { font: 'helvetica', fontSize: opts.fontSize ?? 8.5, cellPadding: opts.fontSize && opts.fontSize < 8 ? 2.5 : 5, textColor: INK, overflow: 'linebreak' },
+      headStyles: { fillColor: BRAND, textColor: 255, fontStyle: 'bold', fontSize: Math.min(8, opts.fontSize ?? 8) },
       footStyles: { fillColor: [241, 245, 249], textColor: INK, fontStyle: 'bold' },
       alternateRowStyles: { fillColor: [248, 250, 252] },
       columnStyles,

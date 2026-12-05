@@ -37,13 +37,16 @@ export function TableRow({
   className,
   children,
   onClick,
+  'data-testid': testId,
 }: {
   className?: string;
   children: React.ReactNode;
   onClick?: () => void;
+  'data-testid'?: string;
 }) {
   return (
     <tr
+      data-testid={testId}
       onClick={onClick}
       className={cn(
         'bg-white transition-colors',

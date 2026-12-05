@@ -32,6 +32,7 @@ import {
   ShoppingBag,
   BadgePercent,
   BookOpen,
+  ClipboardList,
 } from 'lucide-react';
 import { User } from '@/types/erp';
 import { hasPermission, isDepotScoped, NAV_SECTIONS } from '@/lib/rbac';
@@ -43,6 +44,7 @@ const iconMap: Record<string, any> = {
   ShoppingBag,
   BadgePercent,
   BookOpen,
+  ClipboardList,
   FileCheck2,
   Receipt,
   FileText,
